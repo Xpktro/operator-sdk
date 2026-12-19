@@ -147,96 +147,6 @@ namespace detail {
         if (value < -2'147'483'648LL) value = -2'147'483'648LL;
         return static_cast<int32_t>(value);
     }
-
-    // ---------------------------------------------------------------------------
-    // Ratio -> cents_x1000.
-    // ---------------------------------------------------------------------------
-    // Computes 1200000 * log2(num/den) as a signed int32 for any num,den in
-    // [1, 10^6]. The implementation uses a 257-entry precomputed table of
-    // log2(1 + k/256) * 1200 * 1000 for k in [0, 256], then reduces the ratio
-    // to a mantissa in [1.0, 2.0) via bit shifts and interpolates linearly
-    // between adjacent table entries.
-    //
-    // Linear interp over a 257-entry log2 table has a worst-case error of about
-    // (log2 second derivative * step^2 / 8). With step = 1/256, the max error is
-    // about 1.13e-6 octaves, or 1.36 millicents, well inside the +/-2 tolerance
-    // this advertises to retune.h. Integer arithmetic throughout.
-
-    // 257 entries covering k = 0..256 inclusive. Value at k is
-    // round(log2(1 + k/256) * 1200 * 1000). Generated offline with
-    //   import math
-    //   vals = [round(math.log2(1 + k/256) * 1_200_000) for k in range(257)]
-    //
-    // Sentinels are k=0 -> 0, k=128 -> 701955, and k=256 -> 1200000.
-    constexpr int32_t kLog2CentsX1000Table[257] = {
-        0,       6749,    13473,   20170,   26841,   33487,   40108,   46703,   53273,   59818,   66339,
-        72835,   79307,   85755,   92179,   98579,   104955,  111309,  117638,  123945,  130229,  136491,
-        142729,  148946,  155140,  161312,  167462,  173590,  179697,  185782,  191846,  197888,  203910,
-        209911,  215891,  221850,  227789,  233708,  239607,  245485,  251344,  257183,  263002,  268802,
-        274582,  280344,  286086,  291809,  297513,  303199,  308865,  314514,  320144,  325756,  331349,
-        336925,  342483,  348023,  353545,  359050,  364537,  370007,  375460,  380895,  386314,  391715,
-        397100,  402468,  407820,  413155,  418474,  423776,  429062,  434333,  439587,  444825,  450047,
-        455254,  460445,  465621,  470781,  475926,  481055,  486170,  491269,  496354,  501423,  506478,
-        511518,  516543,  521554,  526550,  531532,  536500,  541453,  546393,  551318,  556229,  561127,
-        566010,  570880,  575736,  580579,  585408,  590224,  595026,  599815,  604591,  609354,  614103,
-        618840,  623564,  628274,  632972,  637658,  642330,  646991,  651638,  656273,  660896,  665507,
-        670105,  674691,  679265,  683827,  688377,  692915,  697441,  701955,  706458,  710948,  715428,
-        719895,  724352,  728796,  733230,  737652,  742063,  746462,  750851,  755228,  759594,  763950,
-        768294,  772627,  776950,  781262,  785563,  789854,  794134,  798403,  802662,  806910,  811148,
-        815376,  819594,  823801,  827998,  832184,  836361,  840528,  844684,  848831,  852968,  857095,
-        861212,  865319,  869417,  873505,  877583,  881652,  885711,  889760,  893801,  897831,  901853,
-        905865,  909868,  913861,  917846,  921821,  925787,  929744,  933693,  937632,  941562,  945483,
-        949395,  953299,  957194,  961080,  964957,  968826,  972686,  976537,  980380,  984215,  988041,
-        991858,  995667,  999468,  1003260, 1007045, 1010820, 1014588, 1018348, 1022099, 1025842, 1029577,
-        1033304, 1037023, 1040734, 1044438, 1048133, 1051820, 1055500, 1059172, 1062836, 1066492, 1070140,
-        1073781, 1077415, 1081040, 1084658, 1088269, 1091872, 1095467, 1099055, 1102636, 1106209, 1109775,
-        1113334, 1116885, 1120429, 1123966, 1127495, 1131017, 1134533, 1138041, 1141542, 1145036, 1148522,
-        1152002, 1155475, 1158941, 1162400, 1165852, 1169298, 1172736, 1176167, 1179592, 1183010, 1186422,
-        1189826, 1193224, 1196615, 1200000};
-    static_assert(kLog2CentsX1000Table[0] == 0, "log2 table k=0 sentinel");
-    static_assert(kLog2CentsX1000Table[128] == 701955, "log2 table k=128 sentinel (3/2)");
-    static_assert(kLog2CentsX1000Table[256] == 1200000, "log2 table k=256 sentinel");
-
-    // Compute 1'200'000 * log2(num/den) as int32_t.
-    // Precondition is num >= 1 and den >= 1.
-    //
-    // Divides cast to uint64/uint64, since the signed 64-bit divide helper is not
-    // available and every operand reaching the divide here is non-negative by
-    // construction (num and den are > 0 at entry, n, d and delta all stay >= 0
-    // through normalization, and b >= a for adjacent log2 table entries), so the
-    // unsigned form is semantics-preserving.
-    inline int32_t ratio_to_cents_x1000(int32_t num, int32_t den) noexcept {
-        if (num <= 0 || den <= 0) return 0;
-        // Reduce num/den to a mantissa m in [1, 2) with integer octave shift.
-        // We track "octaves" separately to keep the mantissa tightly bounded.
-        int32_t octaves = 0;
-        uint64_t n      = static_cast<uint64_t>(num);
-        uint64_t d      = static_cast<uint64_t>(den);
-        // Normalize by shifting d up until n < 2*d, or n up until n >= d.
-        while (n >= 2u * d) {
-            d <<= 1;
-            ++octaves;
-        }
-        while (n < d) {
-            n <<= 1;
-            --octaves;
-        }
-        // Now d <= n < 2d, and the 8-bit fractional mantissa index is
-        //   frac256 = floor((n - d) * 256 / d)  in [0, 255]
-        const uint64_t delta        = n - d;
-        const uint64_t frac256_full = delta * 256u;
-        const int32_t frac256       = static_cast<int32_t>(frac256_full / d);
-        const uint64_t frac_rem     = frac256_full - static_cast<uint64_t>(frac256) * d;
-        // Linear interp between table[frac256] and table[frac256+1].
-        // Both table entries are positive (monotonic from 0 up to 1'200'000)
-        // and b >= a for adjacent entries, so (b - a) is representable as
-        // unsigned for the subsequent multiply/divide.
-        const uint64_t a      = static_cast<uint64_t>(kLog2CentsX1000Table[frac256]);
-        const uint64_t b      = static_cast<uint64_t>(kLog2CentsX1000Table[frac256 + 1]);
-        const uint64_t interp = a + ((b - a) * frac_rem) / d;
-        return static_cast<int32_t>(octaves * 1'200'000LL + static_cast<int64_t>(interp));
-    }
-
 }  // namespace detail
 
 // ---------------------------------------------------------------------------
@@ -436,6 +346,91 @@ inline bool parse(const char* bytes, std::size_t size, Scale* out) {
 // ---------------------------------------------------------------------------
 // Pitch math.
 // ---------------------------------------------------------------------------
+// Computes 1200000 * log2(num/den) as a signed int32 for any num,den in
+// [1, 10^6]. The implementation uses a 257-entry precomputed table of
+// log2(1 + k/256) * 1200 * 1000 for k in [0, 256], then reduces the ratio
+// to a mantissa in [1.0, 2.0) via bit shifts and interpolates linearly
+// between adjacent table entries.
+//
+// Linear interp over a 257-entry log2 table has a worst-case error of about
+// (log2 second derivative * step^2 / 8). With step = 1/256, the max error is
+// about 1.13e-6 octaves, or 1.36 millicents, well inside the +/-2 tolerance
+// this advertises to retune.h. Integer arithmetic throughout.
+
+// 257 entries covering k = 0..256 inclusive. Value at k is
+// round(log2(1 + k/256) * 1200 * 1000). Generated offline with
+//   import math
+//   vals = [round(math.log2(1 + k/256) * 1_200_000) for k in range(257)]
+//
+// Sentinels are k=0 -> 0, k=128 -> 701955, and k=256 -> 1200000.
+constexpr int32_t kLog2CentsX1000Table[257] = {
+    0,       6749,    13473,   20170,   26841,   33487,   40108,   46703,   53273,   59818,   66339,
+    72835,   79307,   85755,   92179,   98579,   104955,  111309,  117638,  123945,  130229,  136491,
+    142729,  148946,  155140,  161312,  167462,  173590,  179697,  185782,  191846,  197888,  203910,
+    209911,  215891,  221850,  227789,  233708,  239607,  245485,  251344,  257183,  263002,  268802,
+    274582,  280344,  286086,  291809,  297513,  303199,  308865,  314514,  320144,  325756,  331349,
+    336925,  342483,  348023,  353545,  359050,  364537,  370007,  375460,  380895,  386314,  391715,
+    397100,  402468,  407820,  413155,  418474,  423776,  429062,  434333,  439587,  444825,  450047,
+    455254,  460445,  465621,  470781,  475926,  481055,  486170,  491269,  496354,  501423,  506478,
+    511518,  516543,  521554,  526550,  531532,  536500,  541453,  546393,  551318,  556229,  561127,
+    566010,  570880,  575736,  580579,  585408,  590224,  595026,  599815,  604591,  609354,  614103,
+    618840,  623564,  628274,  632972,  637658,  642330,  646991,  651638,  656273,  660896,  665507,
+    670105,  674691,  679265,  683827,  688377,  692915,  697441,  701955,  706458,  710948,  715428,
+    719895,  724352,  728796,  733230,  737652,  742063,  746462,  750851,  755228,  759594,  763950,
+    768294,  772627,  776950,  781262,  785563,  789854,  794134,  798403,  802662,  806910,  811148,
+    815376,  819594,  823801,  827998,  832184,  836361,  840528,  844684,  848831,  852968,  857095,
+    861212,  865319,  869417,  873505,  877583,  881652,  885711,  889760,  893801,  897831,  901853,
+    905865,  909868,  913861,  917846,  921821,  925787,  929744,  933693,  937632,  941562,  945483,
+    949395,  953299,  957194,  961080,  964957,  968826,  972686,  976537,  980380,  984215,  988041,
+    991858,  995667,  999468,  1003260, 1007045, 1010820, 1014588, 1018348, 1022099, 1025842, 1029577,
+    1033304, 1037023, 1040734, 1044438, 1048133, 1051820, 1055500, 1059172, 1062836, 1066492, 1070140,
+    1073781, 1077415, 1081040, 1084658, 1088269, 1091872, 1095467, 1099055, 1102636, 1106209, 1109775,
+    1113334, 1116885, 1120429, 1123966, 1127495, 1131017, 1134533, 1138041, 1141542, 1145036, 1148522,
+    1152002, 1155475, 1158941, 1162400, 1165852, 1169298, 1172736, 1176167, 1179592, 1183010, 1186422,
+    1189826, 1193224, 1196615, 1200000};
+static_assert(kLog2CentsX1000Table[0] == 0, "log2 table k=0 sentinel");
+static_assert(kLog2CentsX1000Table[128] == 701955, "log2 table k=128 sentinel (3/2)");
+static_assert(kLog2CentsX1000Table[256] == 1200000, "log2 table k=256 sentinel");
+
+// Compute 1'200'000 * log2(num/den) as int32_t.
+// Precondition is num >= 1 and den >= 1.
+//
+// Divides cast to uint64/uint64, since the signed 64-bit divide helper is not
+// available and every operand reaching the divide here is non-negative by
+// construction (num and den are > 0 at entry, n, d and delta all stay >= 0
+// through normalization, and b >= a for adjacent log2 table entries), so the
+// unsigned form is semantics-preserving.
+inline int32_t ratio_to_cents_x1000(int32_t num, int32_t den) noexcept {
+    if (num <= 0 || den <= 0) return 0;
+    // Reduce num/den to a mantissa m in [1, 2) with integer octave shift.
+    // We track "octaves" separately to keep the mantissa tightly bounded.
+    int32_t octaves = 0;
+    uint64_t n      = static_cast<uint64_t>(num);
+    uint64_t d      = static_cast<uint64_t>(den);
+    // Normalize by shifting d up until n < 2*d, or n up until n >= d.
+    while (n >= 2u * d) {
+        d <<= 1;
+        ++octaves;
+    }
+    while (n < d) {
+        n <<= 1;
+        --octaves;
+    }
+    // Now d <= n < 2d, and the 8-bit fractional mantissa index is
+    //   frac256 = floor((n - d) * 256 / d)  in [0, 255]
+    const uint64_t delta        = n - d;
+    const uint64_t frac256_full = delta * 256u;
+    const int32_t frac256       = static_cast<int32_t>(frac256_full / d);
+    const uint64_t frac_rem     = frac256_full - static_cast<uint64_t>(frac256) * d;
+    // Linear interp between table[frac256] and table[frac256+1].
+    // Both table entries are positive (monotonic from 0 up to 1'200'000)
+    // and b >= a for adjacent entries, so (b - a) is representable as
+    // unsigned for the subsequent multiply/divide.
+    const uint64_t a      = static_cast<uint64_t>(kLog2CentsX1000Table[frac256]);
+    const uint64_t b      = static_cast<uint64_t>(kLog2CentsX1000Table[frac256 + 1]);
+    const uint64_t interp = a + ((b - a) * frac_rem) / d;
+    return static_cast<int32_t>(octaves * 1'200'000LL + static_cast<int64_t>(interp));
+}
 
 // Convert a parsed `ScaleEntry` to its integer cents x 1000 offset from the 1/1
 // base degree. The cents path returns `cents_x1000` directly and the ratio path
@@ -445,7 +440,7 @@ inline bool parse(const char* bytes, std::size_t size, Scale* out) {
 // Callers can convert this to MIDI note + pitch bend, that is a downstream
 // concern (see retune.h).
 inline int32_t entry_to_cents_x1000(const ScaleEntry& entry) noexcept {
-    return entry.is_cents ? entry.cents_x1000 : detail::ratio_to_cents_x1000(entry.num, entry.den);
+    return entry.is_cents ? entry.cents_x1000 : ratio_to_cents_x1000(entry.num, entry.den);
 }
 
 }  // namespace op::samples::scala

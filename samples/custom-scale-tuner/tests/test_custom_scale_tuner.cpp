@@ -2,8 +2,9 @@
 //
 // The mode retunes each incoming note and emits it on the port that note arrived
 // on, so a retuned stream lands on one output and never fans out. These cases
-// cover scale parsing, MPE channel spread, root-key shifts, and the contract that
-// a message the mode consumes has its status cleared so it is never sent twice.
+// cover scale parsing, MPE channel spread, root-key shifts, the root frequency,
+// keys that retune outside the MIDI note range, and the contract that a message
+// the mode consumes has its status cleared so it is never sent twice.
 //
 // MPE is per-instance, so each routed output toggles it on its own. A quantized
 // Out 1 can run alongside an MPE Out 2 on the same device.
@@ -107,6 +108,11 @@ std::vector<uint8_t> note_off_pitches(const std::vector<OpMidiMessage>& messages
     return pitches;
 }
 
+// MIDI carries a 14-bit value as two 7-bit halves, the low one first.
+uint16_t pitch_bend_value(const OpMidiMessage& message) {
+    return static_cast<uint16_t>(((message.data2 & 0x7F) << 7) | (message.data1 & 0x7F));
+}
+
 std::vector<OpMidiMessage> drain_output(uint8_t output_index) {
     std::vector<OpMidiMessage> collected;
     OpMidiMessage buffer[64] {};
@@ -146,6 +152,24 @@ const char kQuarterTone[] = "! quarter-tone (24-EDO)\n"
                             " 650.0\n  700.0\n  750.0\n  800.0\n"
                             " 850.0\n  900.0\n  950.0\n 1000.0\n"
                             "1050.0\n 1100.0\n 1150.0\n 1200.0\n";
+
+// A 13-degree scale whose 1191-cent period falls just short of an octave.
+const char kNasca13[] = "! nasca13.scl\n"
+                        "nasca13\n"
+                        "13\n"
+                        " 68.00000\n"
+                        " 138.00000\n"
+                        " 211.00000\n"
+                        " 288.00000\n"
+                        " 368.00000\n"
+                        " 452.00000\n"
+                        " 540.00000\n"
+                        " 633.00000\n"
+                        " 731.00000\n"
+                        " 835.00000\n"
+                        " 946.00000\n"
+                        " 1064.00000\n"
+                        " 1191.00000\n";
 
 const char kMalformed[] = "bad\n0\n";
 
@@ -418,8 +442,7 @@ TEST_CASE("a folded second key leaves the first note's bend standing") {
         }
     }
     REQUIRE(last_bend != nullptr);
-    const uint16_t bend_14bit = static_cast<uint16_t>((static_cast<uint16_t>(last_bend->data2 & 0x7F) << 7)
-                                                      | static_cast<uint16_t>(last_bend->data1 & 0x7F));
+    const uint16_t bend_14bit = pitch_bend_value(*last_bend);
     // The last bend on channel 0 is C4's retune bend, which C#4 never displaced.
     CHECK(bend_14bit != 8192);
 
@@ -518,8 +541,7 @@ TEST_CASE("a note-off restores the bend of a note still held on the channel") {
         }
     }
     REQUIRE(last_bend != nullptr);
-    const uint16_t bend_14bit = static_cast<uint16_t>((static_cast<uint16_t>(last_bend->data2 & 0x7F) << 7)
-                                                      | static_cast<uint16_t>(last_bend->data1 & 0x7F));
+    const uint16_t bend_14bit = pitch_bend_value(*last_bend);
     // The channel is left on C4's retune bend, so the note still sounding keeps
     // its pitch.
     CHECK(bend_14bit != 8192);
@@ -559,6 +581,97 @@ TEST_CASE("a Root Key change under a held note leaves the note-off on the pitch 
     const auto resounded = note_on_pitches(drain_output(kTargetOutput));
     REQUIRE(resounded.size() == 1);
     CHECK(resounded[0] != sounded[0]);
+
+    mode_destroy();
+}
+
+// ---------------------------------------------------------------------------
+// Root Freq Hz. Root Key sounds at Root Freq Hz on a synth tuned to A4 = 440 Hz,
+// so the outgoing note and bend follow that target pitch.
+// ---------------------------------------------------------------------------
+
+TEST_CASE("Root Freq Hz sets the pitch of the root key") {
+    setup_mode_with_scale(kNasca13, sizeof(kNasca13) - 1);
+    const auto* api = op::sim::get_api();
+    api->set_param_value(kParamRootKey, 66);
+    api->set_param_value(kParamRootFreqHz, 36330);
+    drain_output(kTargetOutput);
+
+    inject_note_on(0, 66, 100);
+    const auto messages = drain_output(kTargetOutput);
+
+    REQUIRE(messages.size() == 2);
+    // 6897 is -31.61 cents on the +/-2 semitone bend, the distance from F#4 down
+    // to 363.30 Hz.
+    CHECK(messages[0].status == 0xE0);
+    CHECK(pitch_bend_value(messages[0]) == 6897);
+    CHECK(messages[1].status == 0x90);
+    CHECK(messages[1].data1 == 66);
+
+    mode_destroy();
+}
+
+TEST_CASE("a Root Freq Hz more than half a semitone from the root key's pitch moves the outgoing note") {
+    // 100.00 Hz is 22.65 semitones below F#4, so key 66 goes out as note 43 with a
+    // +34.99-cent bend (9625).
+    setup_mode_with_scale(kNasca13, sizeof(kNasca13) - 1);
+    const auto* api = op::sim::get_api();
+    api->set_param_value(kParamRootKey, 66);
+    api->set_param_value(kParamRootFreqHz, 10000);
+    drain_output(kTargetOutput);
+
+    inject_note_on(0, 66, 100);
+    const auto messages = drain_output(kTargetOutput);
+
+    REQUIRE(messages.size() == 2);
+    CHECK(messages[0].status == 0xE0);
+    CHECK(pitch_bend_value(messages[0]) == 9625);
+    CHECK(messages[1].status == 0x90);
+    CHECK(messages[1].data1 == 43);
+
+    mode_destroy();
+}
+
+// ---------------------------------------------------------------------------
+// Keys outside the MIDI note range. A key whose retuned pitch lands below note 0
+// or above note 127 is consumed and sends nothing.
+// ---------------------------------------------------------------------------
+
+TEST_CASE("a key retuned outside the MIDI note range sends nothing on press or release") {
+    // At 480.00 Hz every key lands two notes up, so key 127 maps to note 129.
+    setup_mode_with_scale(kTwelveTet, sizeof(kTwelveTet) - 1);
+    const auto* api = op::sim::get_api();
+    api->set_param_value(kParamRootFreqHz, 48000);
+    drain_output(kTargetOutput);
+
+    CHECK(inject_note_on_observe(0, 127, 100).status == 0);
+    CHECK(drain_output(kTargetOutput).empty());
+    CHECK(inject_note_off_observe(0, 127).status == 0);
+    CHECK(drain_output(kTargetOutput).empty());
+
+    api->set_param_value(kParamMpe, 1);
+
+    CHECK(inject_note_on_observe(0, 127, 100).status == 0);
+    CHECK(drain_output(kTargetOutput).empty());
+    CHECK(inject_note_off_observe(0, 127).status == 0);
+    CHECK(drain_output(kTargetOutput).empty());
+
+    mode_destroy();
+}
+
+TEST_CASE("releasing a key after Root Freq Hz moves it out of range stops the note it sounded") {
+    // The release follows the held-note record, so the note that went out on the
+    // press is the one that stops.
+    setup_mode_with_scale(kTwelveTet, sizeof(kTwelveTet) - 1);
+    drain_output(kTargetOutput);
+
+    inject_note_on(0, 127, 100);
+    CHECK(note_on_pitches(drain_output(kTargetOutput)) == std::vector<uint8_t> {127});
+
+    op::sim::get_api()->set_param_value(kParamRootFreqHz, 48000);
+
+    inject_note_off(0, 127);
+    CHECK(note_off_pitches(drain_output(kTargetOutput)) == std::vector<uint8_t> {127});
 
     mode_destroy();
 }

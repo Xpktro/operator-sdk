@@ -182,6 +182,8 @@ void emit_retuned_note_on(const OpMidiMessage& message,
                           const op::samples::tuner::RetunedNote& retuned,
                           float bend_range_semis,
                           bool mpe_on) {
+    // A key outside the MIDI note range sounds nothing and claims no channel or record.
+    if (!retuned.in_range) return;
     uint8_t channel_nibble = message.status & 0x0F;
     if (mpe_on) {
         const uint8_t member_channel = op::samples::tuner::mpe_allocate_channel(retuned.midi_note,
@@ -213,6 +215,7 @@ void emit_retuned_note_off(const OpMidiMessage& message,
     uint8_t emitted_note   = retuned.midi_note;
 
     if (mpe_on) {
+        if (!retuned.in_range) return;
         const uint8_t member_channel = op::samples::tuner::mpe_find_channel_for_note(retuned.midi_note,
                                                                                      g_active_mpe);
         if (member_channel != op::samples::tuner::kMpeNoFreeChannel) {
@@ -224,12 +227,14 @@ void emit_retuned_note_off(const OpMidiMessage& message,
         if (released.found) {
             // Another key on this channel still holds the note, so it keeps ringing.
             if (!released.last_holder) return;
-            // The pitch on record is the pitch that is sounding, so a Root Key or
-            // scale file change under a held note still stops the right one.
+            // The pitch on record is the pitch that is sounding, so a Root Key, Root
+            // Freq Hz or scale file change under a held note still stops the right one.
             emitted_note = released.output_note;
+        } else if (!retuned.in_range) {
+            // A key the mode never saw go down is released on the live mapping, and is
+            // dropped when that mapping lands outside the MIDI note range.
+            return;
         }
-        // A key the mode never saw go down falls through on the live mapping, so it
-        // still stops.
     }
 
     const uint8_t note_off_status = (message.status & 0xF0) | channel_nibble;
@@ -310,6 +315,7 @@ void process(OpMidiMessage* messages, uint8_t count, uint32_t /*tick_us*/) {
     }
 
     const uint8_t root_key       = static_cast<uint8_t>(param<RootKey>());
+    const int32_t root_offset    = op::samples::tuner::root_offset_cents_x1000(root_key, param<RootFreqHz>());
     const float bend_range_semis = static_cast<float>(param<BendRange>());
     const bool mpe_on            = param<MpeMode>() != 0;
 
@@ -318,13 +324,15 @@ void process(OpMidiMessage* messages, uint8_t count, uint32_t /*tick_us*/) {
         const uint8_t status_hi = message.status & 0xF0;
 
         if (status_hi == 0x90 && message.data2 != 0) {
-            const auto retuned = op::samples::tuner::nearest_scale_note(message.data1, g_scale, root_key);
+            const auto retuned = op::samples::tuner::nearest_scale_note(message.data1, g_scale, root_key,
+                                                                        root_offset);
             emit_retuned_note_on(message, retuned, bend_range_semis, mpe_on);
             // Clearing the status consumes the raw note-on, leaving the retuned
             // emission as the only note that reaches the output.
             message.status = 0;
         } else if (status_hi == 0x80 || (status_hi == 0x90 && message.data2 == 0)) {
-            const auto retuned = op::samples::tuner::nearest_scale_note(message.data1, g_scale, root_key);
+            const auto retuned = op::samples::tuner::nearest_scale_note(message.data1, g_scale, root_key,
+                                                                        root_offset);
             emit_retuned_note_off(message, retuned, bend_range_semis, mpe_on);
             message.status = 0;
         } else if (status_hi == 0xE0) {

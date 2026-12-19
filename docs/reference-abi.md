@@ -73,6 +73,7 @@ Firmware validates `sdk_version` on load and refuses modes newer than it underst
 | SDK Version | Firmware Versions That Load It | Notes |
 |-------------|--------------------------------|-------|
 | v1.0.0 | v1.0.0 | Initial release. |
+| v1.0.1 | v1.0.0 | Custom Scale Tuner sample fix (Root Freq Hz sets the root key's pitch). |
 
 ## See also
 

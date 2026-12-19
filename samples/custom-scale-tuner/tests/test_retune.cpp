@@ -1,7 +1,7 @@
 // Retune-math unit tests for the custom-scale-tuner sample.
 //
-// Covers the integer-cents pitch-bend math, the float hz_from_note fallback, and
-// the MPE channel-allocation helpers.
+// Covers the root offset that places Root Key at Root Freq Hz, the integer-cents
+// pitch-bend math, and the MPE channel-allocation helpers.
 
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
@@ -15,7 +15,6 @@
 using op::samples::scala::Scale;
 using op::samples::scala::ScaleEntry;
 using op::samples::tuner::cents_to_pitch_bend_14bit;
-using op::samples::tuner::hz_from_note;
 using op::samples::tuner::kMpeMemberChannelCount;
 using op::samples::tuner::kMpeNoFreeChannel;
 using op::samples::tuner::mpe_allocate_channel;
@@ -23,6 +22,7 @@ using op::samples::tuner::mpe_find_channel_for_note;
 using op::samples::tuner::mpe_release_channel;
 using op::samples::tuner::nearest_scale_note;
 using op::samples::tuner::RetunedNote;
+using op::samples::tuner::root_offset_cents_x1000;
 
 namespace {
 
@@ -56,13 +56,6 @@ Scale make_single_offset_100_5() {
     return scale;
 }
 
-Scale make_empty() {
-    Scale scale {};
-    std::memset(&scale, 0, sizeof(scale));
-    scale.count = 0;
-    return scale;
-}
-
 // Absolute-value helper, since the test avoids <cmath>.
 float fabs_float(float value) {
     return value < 0.0f ? -value : value;
@@ -71,12 +64,13 @@ float fabs_float(float value) {
 }  // namespace
 
 // -----------------------------------------------------------------------
-// nearest_scale_note, the integer-math retune
+// nearest_scale_note and the root offset, the integer-math retune
 // -----------------------------------------------------------------------
 
 TEST_CASE("nearest_scale_note 12-TET returns zero offset") {
     const Scale scale         = make_12tet();
-    const RetunedNote retuned = nearest_scale_note(72, scale, 60);
+    const RetunedNote retuned = nearest_scale_note(72, scale, 60, 0);
+    CHECK(retuned.in_range);
     CHECK(retuned.midi_note == 72);
     CHECK(fabs_float(retuned.cents_offset) < 0.01f);
 }
@@ -84,11 +78,44 @@ TEST_CASE("nearest_scale_note 12-TET returns zero offset") {
 TEST_CASE("nearest_scale_note 100.5c offset is +0.5 cents") {
     const Scale scale = make_single_offset_100_5();
     // input_note = root_key + 1 picks entries[0] = 100.500c.
-    const RetunedNote retuned = nearest_scale_note(61, scale, 60);
+    const RetunedNote retuned = nearest_scale_note(61, scale, 60, 0);
     // Total cents = 100.5 -> nearest whole semitone above root = +1 (MIDI 61),
     // fractional residual = +0.5c.
+    CHECK(retuned.in_range);
     CHECK(retuned.midi_note == 61);
     CHECK(fabs_float(retuned.cents_offset - 0.5f) < 0.01f);
+}
+
+TEST_CASE("root_offset_cents_x1000 is zero at Root Key 69 and 440.00 Hz") {
+    // A4 at 440.00 Hz is the reference pitch itself, so every key retunes exactly
+    // as the scale alone places it.
+    CHECK(root_offset_cents_x1000(69, 44000) == 0);
+}
+
+TEST_CASE("root_offset_cents_x1000 places Root Key 66 at 363.30 Hz") {
+    // -31612 is the cents x 1000 from F#4 down to 363.30 Hz through the 257-entry
+    // log2 table, within 2 millicents of the exact -31610.6.
+    const int32_t root_offset = root_offset_cents_x1000(66, 36330);
+    CHECK(root_offset == -31612);
+    // The root key is degree 0, so the scale entries play no part and the whole
+    // offset lands in the bend.
+    const RetunedNote retuned = nearest_scale_note(66, make_12tet(), 66, root_offset);
+    CHECK(retuned.in_range);
+    CHECK(retuned.midi_note == 66);
+    CHECK(fabs_float(retuned.cents_offset + 31.612f) < 0.001f);
+}
+
+TEST_CASE("nearest_scale_note flags a note above 127 as out of range") {
+    // 480.00 Hz on A4 is +150.635 cents, which lifts each key one and a half
+    // semitones and rounds it to the note two above with a -49.365-cent bend.
+    const Scale scale         = make_12tet();
+    const int32_t root_offset = root_offset_cents_x1000(69, 48000);
+    REQUIRE(root_offset == 150635);
+    const RetunedNote highest = nearest_scale_note(125, scale, 69, root_offset);
+    CHECK(highest.in_range);
+    CHECK(highest.midi_note == 127);
+    // Key 126 would sound as note 128.
+    CHECK_FALSE(nearest_scale_note(126, scale, 69, root_offset).in_range);
 }
 
 // -----------------------------------------------------------------------
@@ -149,22 +176,6 @@ TEST_CASE("cents_to_pitch_bend_14bit float overload matches the integer primary"
     const uint16_t bend = cents_to_pitch_bend_14bit(50.0f, 2.0f);
     CHECK(bend >= 10239);
     CHECK(bend <= 10241);
-}
-
-// -----------------------------------------------------------------------
-// hz_from_note, the float fallback
-// -----------------------------------------------------------------------
-
-TEST_CASE("hz_from_note 12-TET root returns exact root freq") {
-    const Scale empty = make_empty();
-    const float hz    = hz_from_note(69, 69, 440.0f, empty);
-    CHECK(fabs_float(hz - 440.0f) < 0.001f);
-}
-
-TEST_CASE("hz_from_note 12-TET octave within 0.5 Hz") {
-    const Scale empty = make_empty();
-    const float hz    = hz_from_note(81, 69, 440.0f, empty);  // A5
-    CHECK(fabs_float(hz - 880.0f) < 0.5f);
 }
 
 // -----------------------------------------------------------------------

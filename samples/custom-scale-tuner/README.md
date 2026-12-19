@@ -8,7 +8,9 @@ message, so the mode can play any tuning in any synth that is bend-capable.
 Scala `.scl` files placed in `/extras/custom_scale_tuner/` on the Operator's USB
 drive appear in a file picker. For every note, the mode finds the closest scale
 degree and emits that note plus the pitch bend that lands it on the true microtonal
-pitch. Incoming pitch-bend wheel movements are combined with the scale tuning,
+pitch. The bend lands on that pitch when the synth is tuned to the standard A = 440 Hz.
+A key whose tuned pitch falls outside the MIDI note range does nothing. Incoming
+pitch-bend wheel movements are combined with the scale tuning,
 so held notes bend as expected without losing their tuning. When two keys retune to
 the same note it sounds once and holds until the last of them is released. When the
 scale file is missing or malformed the mode passes MIDI through unchanged rather

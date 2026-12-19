@@ -8,11 +8,12 @@
 //
 // Two separable concerns live in this file.
 //
-//   1. Scale mapping (`nearest_scale_note`, `hz_from_note`,
+//   1. Scale mapping (`root_offset_cents_x1000`, `nearest_scale_note`,
 //      `cents_to_pitch_bend_14bit`).
-//      Given a 12-TET input MIDI note, find the closest degree in the
-//      user-supplied Scale and return both the nearest whole MIDI note
-//      and the fractional cents offset from that note. The caller emits
+//      Each key counted from Root Key takes the next degree of the
+//      user-supplied Scale, with Root Key sounding at Root Freq Hz. The
+//      result is the nearest whole MIDI note (against A4 = 440 Hz) plus
+//      the fractional cents offset from that note. The caller emits
 //      a pitch-bend MIDI message (0xE0 | channel) with the cents-to-14bit
 //      conversion, then the note-on on that channel, and together they
 //      reproduce the scale degree's exact pitch.
@@ -23,10 +24,8 @@
 //      note per channel.
 //
 // The math is integer throughout (cents x 1000 in int32, int64 only for the few
-// products that need the range), doing its own rounding, power, and log work.
-// The one float path is `hz_from_note`, for on-screen frequency display via a
-// 2^(k/32) table (`fs_pow2f`). `cents_to_pitch_bend_14bit` is integer, with a
-// float overload for float call sites.
+// products that need the range), doing its own rounding and log work.
+// `cents_to_pitch_bend_14bit` has a float overload for float call sites.
 
 #include "scala.h"
 
@@ -59,16 +58,32 @@ constexpr uint8_t kMpeNoFreeChannel = 0;
 // `cents_offset` is in [-50.0, +50.0] by construction, since picking the nearest
 // whole MIDI note leaves a residual of at most half a semitone in either
 // direction. It is a `float`, computed from an int32 cents x 1000 divided by
-// 1000.0f at the last step.
+// 1000.0f at the last step. `midi_note` and `cents_offset` are meaningful only
+// when `in_range` is true.
 struct RetunedNote {
-    uint8_t midi_note;   // nearest whole MIDI note (0..127)
+    uint8_t midi_note;   // nearest whole MIDI note, meaningful only when in_range
     float cents_offset;  // signed cents from `midi_note`, +/-50.0
+    bool in_range;       // false when the retuned pitch lies outside MIDI notes 0..127
 };
+
+// A4, the reference the outgoing note numbers and bends are measured against.
+constexpr uint8_t kReferenceNote   = 69;
+constexpr int32_t kReferenceHzX100 = 44000;  // Root Freq Hz encoding, 440.00 Hz
+
+// Root Key sounds at Root Freq Hz, and nearest_scale_note counts whole notes
+// from Root Key. The returned offset, in cents x 1000, is how far Root Freq Hz
+// sits from Root Key's own pitch on a synth tuned to A4 = 440 Hz. It is exactly
+// 0 at Root Key 69 and 440.00 Hz.
+inline int32_t root_offset_cents_x1000(uint8_t root_key, int32_t root_freq_hz_x100) noexcept {
+    return scala::ratio_to_cents_x1000(root_freq_hz_x100, kReferenceHzX100)
+        - (root_key - kReferenceNote) * 100000;
+}
 
 // Retune an incoming MIDI note to the corresponding degree of the
 // user-supplied scale, using the scale's own period. Returns the nearest whole
 // MIDI note and the fractional cents offset the caller should apply via pitch
-// bend to reach the true microtonal pitch.
+// bend to reach the true microtonal pitch. `root_offset_cents_x1000` comes from
+// root_offset_cents_x1000() and places Root Key at Root Freq Hz.
 //
 // Mapping model, one MIDI key per scale degree (MTS / Scala convention).
 //
@@ -84,17 +99,18 @@ struct RetunedNote {
 //   1. key_distance = input_note - root_key  (signed distance from root).
 //   2. Floor-divide key_distance by N into (periods, degree) in [0, N-1].
 //   3. total_cents_x1000 = periods * period_cents_x1000 + degree_cents_x1000
-//                          (int64 to hold the product).
+//                          + root_offset_cents_x1000 (int64 to hold the product).
 //   4. nearest_semi = round_half_away_from_zero(total_cents_x1000 / 100000).
-//   5. retuned_note = clamp(root_key + nearest_semi, 0, 127).
+//   5. retuned_note = root_key + nearest_semi, out of range outside 0..127.
 //   6. cents_offset = (total_cents_x1000 - nearest_semi * 100000) / 1000.0f
 //                     (float conversion only at the final step).
 //
 // Empty scale -> pass through unchanged, no bend.
 inline RetunedNote nearest_scale_note(uint8_t input_note,
                                       const scala::Scale& scale,
-                                      uint8_t root_key) noexcept {
-    if (scale.count == 0) return RetunedNote {input_note, 0.0f};
+                                      uint8_t root_key,
+                                      int32_t root_offset_cents_x1000) noexcept {
+    if (scale.count == 0) return RetunedNote {input_note, 0.0f, true};
 
     const int32_t N_degrees          = static_cast<int32_t>(scale.count);
     const int32_t period_cents_x1000 = scala::entry_to_cents_x1000(scale.entries[scale.count - 1]);
@@ -114,7 +130,8 @@ inline RetunedNote nearest_scale_note(uint8_t input_note,
         degree_cents_x1000 = scala::entry_to_cents_x1000(scale.entries[degree - 1]);
     }
 
-    // Total cents (x1000) = periods * period_cents_x1000 + degree_cents_x1000.
+    // Total cents (x1000) = periods * period_cents_x1000 + degree_cents_x1000
+    // + root_offset_cents_x1000.
     // The product `periods * period_cents_x1000` can exceed int32 (e.g. 127
     // octaves * 1'200'000 cents_x1000 ~= 1.5e8, still fits, but extreme periods
     // with large scales may climb higher). Decompose so both sub-divides stay
@@ -123,16 +140,18 @@ inline RetunedNote nearest_scale_note(uint8_t input_note,
     //   period_cents_x1000 = qa * 100000 + ra   (qa, ra are int32, ra in
     //   (-100000, +100000)) periods * period_cents = periods*qa*100000 +
     //   periods*ra total / 100000 ~= periods*qa + (periods*ra +
-    //   degree_cents_x1000) / 100000
+    //   degree_cents_x1000 + root_offset_cents_x1000) / 100000
     const int32_t qa         = period_cents_x1000 / 100000;
-    const int32_t ra         = period_cents_x1000 - qa * 100000;   // in (-100000, +100000)
-    const int32_t big_part   = periods * qa;                       // integer semitones from full periods
-    const int32_t small_part = periods * ra + degree_cents_x1000;  // residual cents_x1000
+    const int32_t ra         = period_cents_x1000 - qa * 100000;  // in (-100000, +100000)
+    const int32_t big_part   = periods * qa;                      // integer semitones from full periods
+    const int32_t small_part = periods * ra + degree_cents_x1000 + root_offset_cents_x1000;
 
-    // Round half-away-from-zero divide of small_part by 100000, all int32.
-    // |small_part| <= |periods|*99999 + |degree_cents_x1000|, which stays
-    // well under int32 for realistic musical inputs (|periods| <= 128, degree
-    // cents bounded by the last period entry).
+    // Round half-away-from-zero divide of small_part, the residual cents_x1000,
+    // by 100000, all int32.
+    // |small_part| <= |periods|*99999 + |degree_cents_x1000| + |root offset|,
+    // which stays well under int32 for realistic musical inputs (|periods| <=
+    // 128, degree cents bounded by the last period entry, root offset within
+    // -11151320 to +7050635 across Root Key 0..127 and 20.00..480.00 Hz).
     int32_t q2;
     if (small_part >= 0) {
         q2 = (small_part + 50000) / 100000;
@@ -146,12 +165,12 @@ inline RetunedNote nearest_scale_note(uint8_t input_note,
     const int32_t frac_cents_x1000 = small_part - q2 * 100000;
 
     int32_t retuned = root_key + nearest_semi;
-    if (retuned < 0) retuned = 0;
-    if (retuned > 127) retuned = 127;
+    if (retuned < 0 || retuned > 127) return RetunedNote {0, 0.0f, false};
 
     return RetunedNote {
         static_cast<uint8_t>(retuned),
         static_cast<float>(frac_cents_x1000) / 1000.0f,
+        true,
     };
 }
 
@@ -220,82 +239,6 @@ inline int32_t quantize(float value, float scale) noexcept {
 inline uint16_t cents_to_pitch_bend_14bit(float cents_offset,
                                           float range_semis = kDefaultBendRangeSemis) noexcept {
     return cents_to_pitch_bend_14bit(quantize(cents_offset, 1000.0f), quantize(range_semis, 100.0f));
-}
-
-// ---------------------------------------------------------------------------
-// Float 2^x for hz_from_note.
-// ---------------------------------------------------------------------------
-//
-// 33-entry precomputed 2^(k/32) table + linear interpolation for the fractional
-// part of x, and a bounded multiply loop for the integer part. Used for
-// on-screen display of note frequencies, not on the MIDI-emission hot path.
-
-inline float fs_pow2f(float x) noexcept {
-    // Floor of x (integer part), allowing negative values.
-    const int xi                          = static_cast<int>(x >= 0.0f ? x : x - 1.0f);
-    const float xf                        = x - static_cast<float>(xi);  // in [0, 1)
-    static constexpr float kPow2Table[33] = {
-        1.0000000f, 1.0218971f, 1.0442737f, 1.0671405f, 1.0905077f, 1.1143867f, 1.1387886f,
-        1.1637249f, 1.1892071f, 1.2152473f, 1.2418578f, 1.2690510f, 1.2968396f, 1.3252367f,
-        1.3542555f, 1.3839096f, 1.4142135f, 1.4451809f, 1.4768262f, 1.5091640f, 1.5422108f,
-        1.5759809f, 1.6104903f, 1.6457555f, 1.6817928f, 1.7186193f, 1.7562521f, 1.7947091f,
-        1.8340080f, 1.8741676f, 1.9152065f, 1.9571441f, 2.0000000f,
-    };
-    const float index_f  = xf * 32.0f;
-    const int index_i    = static_cast<int>(index_f);
-    const float frac     = index_f - static_cast<float>(index_i);
-    const int index      = index_i < 0 ? 0 : (index_i > 31 ? 31 : index_i);
-    const float a        = kPow2Table[index];
-    const float b        = kPow2Table[index + 1];
-    const float mantissa = a + (b - a) * frac;
-    float result         = mantissa;
-    if (xi > 0) {
-        for (int i = 0; i < xi; ++i) result *= 2.0f;
-    } else if (xi < 0) {
-        for (int i = 0; i < -xi; ++i) result *= 0.5f;
-    }
-    return result;
-}
-
-// Compute the tuned frequency (Hz) for a MIDI note under the given scale.
-// Mirrors `nearest_scale_note`'s degree-per-key semantics but returns a real
-// frequency for on-screen pitch display, not used by the mode's MIDI emission
-// path.
-//
-// Empty scale -> 12-TET fallback from root.
-inline float hz_from_note(uint8_t note,
-                          uint8_t root_key,
-                          float root_freq_hz,
-                          const scala::Scale& scale) noexcept {
-    const int32_t key_distance = note - root_key;
-
-    if (scale.count == 0) {
-        // 12-TET fallback, where one MIDI key is one semitone.
-        return root_freq_hz * fs_pow2f(static_cast<float>(key_distance) / 12.0f);
-    }
-
-    const int32_t N_degrees          = static_cast<int32_t>(scale.count);
-    const int32_t period_cents_x1000 = scala::entry_to_cents_x1000(scale.entries[scale.count - 1]);
-
-    int32_t periods = key_distance / N_degrees;
-    int32_t degree  = key_distance % N_degrees;
-    if (degree < 0) {
-        degree += N_degrees;
-        --periods;
-    }
-
-    int32_t degree_cents_x1000 = 0;
-    if (degree > 0) {
-        degree_cents_x1000 = scala::entry_to_cents_x1000(scale.entries[degree - 1]);
-    }
-
-    const int64_t total_cents_x1000 = static_cast<int64_t>(periods) * static_cast<int64_t>(period_cents_x1000)
-        + static_cast<int64_t>(degree_cents_x1000);
-
-    // Octaves = total_cents_x1000 / (1200 * 1000), converted to float only at
-    // the last step (the integer accumulation is exact).
-    const float octaves = static_cast<float>(total_cents_x1000) / 1200000.0f;
-    return root_freq_hz * fs_pow2f(octaves);
 }
 
 // ---------------------------------------------------------------------------

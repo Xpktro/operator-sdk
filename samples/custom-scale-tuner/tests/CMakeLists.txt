@@ -109,6 +109,12 @@ add_test(NAME test_retune_nearest_12tet
          COMMAND test_retune "--test-case=nearest_scale_note 12-TET returns zero offset")
 add_test(NAME test_retune_nearest_100_5
          COMMAND test_retune "--test-case=nearest_scale_note 100.5c offset is +0.5 cents")
+add_test(NAME test_retune_root_offset_default
+         COMMAND test_retune "--test-case=root_offset_cents_x1000 is zero at Root Key 69 and 440.00 Hz")
+add_test(NAME test_retune_root_offset_363_30
+         COMMAND test_retune "--test-case=root_offset_cents_x1000 places Root Key 66 at 363.30 Hz")
+add_test(NAME test_retune_out_of_range
+         COMMAND test_retune "--test-case=nearest_scale_note flags a note above 127 as out of range")
 add_test(NAME test_retune_bend_zero
          COMMAND test_retune "--test-case=cents_to_pitch_bend_14bit integer 0 cents = 8192")
 add_test(NAME test_retune_bend_full_up
@@ -123,10 +129,6 @@ add_test(NAME test_retune_bend_clamp
          COMMAND test_retune "--test-case=cents_to_pitch_bend_14bit clamps outside range")
 add_test(NAME test_retune_bend_float_overload
          COMMAND test_retune "--test-case=cents_to_pitch_bend_14bit float overload matches the integer primary")
-add_test(NAME test_retune_hz_root
-         COMMAND test_retune "--test-case=hz_from_note 12-TET root returns exact root freq")
-add_test(NAME test_retune_hz_octave
-         COMMAND test_retune "--test-case=hz_from_note 12-TET octave within 0.5 Hz")
 add_test(NAME test_retune_mpe_round_robin
          COMMAND test_retune "--test-case=MPE allocate round-robin across member channels")
 add_test(NAME test_retune_mpe_release
@@ -139,6 +141,9 @@ add_test(NAME test_retune_mpe_full
 set_tests_properties(
     test_retune_nearest_12tet
     test_retune_nearest_100_5
+    test_retune_root_offset_default
+    test_retune_root_offset_363_30
+    test_retune_out_of_range
     test_retune_bend_zero
     test_retune_bend_full_up
     test_retune_bend_full_down
@@ -146,8 +151,6 @@ set_tests_properties(
     test_retune_bend_rounding
     test_retune_bend_clamp
     test_retune_bend_float_overload
-    test_retune_hz_root
-    test_retune_hz_octave
     test_retune_mpe_round_robin
     test_retune_mpe_release
     test_retune_mpe_find
@@ -190,6 +193,14 @@ add_test(NAME test_custom_scale_tuner_unknown_release
          COMMAND test_custom_scale_tuner "--test-case=a note-off for a key that was never pressed still emits")
 add_test(NAME test_custom_scale_tuner_root_key_under_hold
          COMMAND test_custom_scale_tuner "--test-case=a Root Key change under a held note leaves the note-off on the pitch that sounded")
+add_test(NAME test_custom_scale_tuner_root_freq_pitch
+         COMMAND test_custom_scale_tuner "--test-case=Root Freq Hz sets the pitch of the root key")
+add_test(NAME test_custom_scale_tuner_root_freq_moves_note
+         COMMAND test_custom_scale_tuner "--test-case=a Root Freq Hz more than half a semitone from the root key's pitch moves the outgoing note")
+add_test(NAME test_custom_scale_tuner_out_of_range_silent
+         COMMAND test_custom_scale_tuner "--test-case=a key retuned outside the MIDI note range sends nothing on press or release")
+add_test(NAME test_custom_scale_tuner_out_of_range_release
+         COMMAND test_custom_scale_tuner "--test-case=releasing a key after Root Freq Hz moves it out of range stops the note it sounded")
 
 add_test(NAME test_custom_scale_tuner_suppress_note_on
          COMMAND test_custom_scale_tuner "--test-case=non-MPE note-on is consumed and emits exactly one retuned note")
@@ -211,6 +222,10 @@ set_tests_properties(
     test_custom_scale_tuner_bend_restore
     test_custom_scale_tuner_unknown_release
     test_custom_scale_tuner_root_key_under_hold
+    test_custom_scale_tuner_root_freq_pitch
+    test_custom_scale_tuner_root_freq_moves_note
+    test_custom_scale_tuner_out_of_range_silent
+    test_custom_scale_tuner_out_of_range_release
     test_custom_scale_tuner_suppress_note_on
     test_custom_scale_tuner_suppress_note_off
     test_custom_scale_tuner_suppress_pitch_wheel

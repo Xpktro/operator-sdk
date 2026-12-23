@@ -6,6 +6,8 @@ The Operator SDK lets you build MIDI processing and UI modes that the Operator d
 
 **1. Install the ARM toolchain (`arm-none-eabi-gcc` 13.2+), CMake, and Python.** Nothing else is required — the mode toolchain is self-contained.
 
+The simplest setup is [Docker](https://docs.docker.com/get-started/get-docker/). With it installed, the SDK's [devcontainer](docs/reference-build.md#devcontainer) carries every tool below, and VS Code with the Dev Containers extension reopens the SDK inside it. A coding agent working in the SDK builds through it too. Without Docker, install the tools for your platform:
+
 - **macOS:** `brew install --cask gcc-arm-embedded` then `brew install cmake python`
 - **Debian / Ubuntu:** `sudo apt-get install gcc-arm-none-eabi cmake python3 python3-pip`
 - **Windows:** install the [Arm GNU Toolchain](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads), [CMake](https://cmake.org/download/), and [Python](https://www.python.org/downloads/), then run the steps below from a Bash shell (Git Bash or WSL).
@@ -19,7 +21,7 @@ pip install -r tools/requirements.txt
 cp -R template-declarative my-first-mode && cd my-first-mode
 cmake -B build -DCMAKE_TOOLCHAIN_FILE=../cmake/operator-mode-toolchain.cmake
 cmake --build build
-# build/my_mode.opm is ready — copy to device over USB drive mode into /global/
+# build/my_mode.opm is ready. Copy it into /global/ in USB drive mode, then eject.
 ```
 
 ## What's included
@@ -41,10 +43,9 @@ The guides above plus the per-symbol `///` comments in the headers render into a
 themed, searchable HTML site (Doxygen styled with the vendored doxygen-awesome-css).
 Doxygen is the only extra dependency, and it is **not** needed to build modes.
 
-1. **Install Doxygen** — `brew install doxygen` (macOS) or `apt install doxygen`
-   (Debian / Ubuntu). Nothing else is fetched: the theme is vendored under
-   `docs/doxygen/`.
-2. **Generate** — from the SDK root, run:
+1. **Install Doxygen** from its [official download](https://www.doxygen.nl/download.html).
+   Nothing else is fetched, the theme is vendored under `docs/doxygen/`.
+2. **Generate.** From the SDK root, run:
 
    ```bash
    doxygen Doxyfile

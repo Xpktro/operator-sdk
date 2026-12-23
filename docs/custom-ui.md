@@ -35,7 +35,7 @@ Auxiliary helpers (header-only, opt-in), in `<operator_sdk/text.h>`: `text_width
 
 ### Fonts
 
-Two bitmap fonts ship in firmware. There's currently no API-supported way to add or change the system-provided fonts.
+Two bitmap fonts ship in firmware, and every mode draws with them.
 
 | Font | Glyph | Advance | Line Height | Typical Use |
 |------|-------|---------|-------------|-------------|
@@ -83,7 +83,7 @@ void ui_gesture(uint8_t control, op::Gesture gesture, op::GestureType type, int1
 ```
 
 - `control` is which physical control the event came from (0 = left, 1 = right).
-- `gesture` is the raw event, an @ref op::Gesture value (`Rotate`, `ShortPress`, or `LongPress`).
+- `gesture` is the raw event, an @ref op::Gesture value (`Rotate` or `ShortPress`, since long presses stay with the firmware).
 - `type` is the input-mapped intent, an @ref op::GestureType value (`Scroll`, `Change`, `Enter`, or `Back`).
 - `value` is the signed step for a rotation (acceleration already applied), or 0 for a press.
 
@@ -115,9 +115,9 @@ All sample modes handle input exactly like this, editing their parameters with @
 
 For something like an X/Y sketch pad, ignore `type` and read `control` and `gesture` directly: left or right control, `Rotate` or `ShortPress`, and the signed `value`. Use this only when your interaction genuinely does not fit the standard intents.
 
-### The reserved gesture
+### The reserved gestures
 
-@warning The long press on the left control is reserved by the firmware as the universal escape from any custom UI back to the system menu. Your mode never sees it (the reserved @ref op::GestureType values `EnterParams` and `ExitUi` are intercepted before dispatch), so never rely on a left long-press.
+@warning Both long presses are reserved by the firmware. Under the default input map, the left long press goes back from any custom UI to the system menu, and the right long press opens the mode's Parameters page. The active input map can swap the two. Your mode never sees either one (the reserved @ref op::GestureType values `ExitUi` and `EnterParams` are intercepted before dispatch), so it works with rotations and short presses.
 
 ## Examples
 

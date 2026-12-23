@@ -14,7 +14,7 @@ The rest covers the three things a clock-aware mode does: read a smooth position
 
 ## A solution: the Clock Interpolator
 
-`op::sdk::ClockInterpolator` (header-only, in `<operator_sdk/timing.h>`) turns the integer counter into a smooth fractional position. It is **opt-in**. `timing.h` is deliberately NOT pulled in by `operator_sdk.h`, so you must `#include <operator_sdk/timing.h>` explicitly.
+`op::sdk::ClockInterpolator` (header-only, in `<operator_sdk/timing.h>`) turns the integer counter into a smooth fractional position. It is **opt-in**. `timing.h` is included on its own, `operator_sdk.h` leaves it out, so you must `#include <operator_sdk/timing.h>` explicitly.
 
 Internally it measures the recent inter-pulse interval (a median of the last three intervals, in @ref OperatorApi::get_tick "get_tick" microseconds) and reports a fraction of the way toward the next pulse. The fraction is **hard re-synced at every real pulse edge**, a derived prediction between edges, snapped back to truth whenever the counter actually advances.
 
@@ -28,7 +28,7 @@ Hold a `ClockInterpolator` as a **per-instance member** of your mode's own state
 #include <operator_sdk/timing.h>
 
 struct MyModeState {
-    op::sdk::ClockInterpolator clock;   // per-instance, NOT static
+    op::sdk::ClockInterpolator clock;   // per-instance, so a plain member, not static
     // ... other per-instance fields ...
 };
 

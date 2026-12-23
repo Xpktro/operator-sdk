@@ -35,7 +35,8 @@ cmake --build build
 ```
 
 This produces `build/my_mode.opm`. Copy it into `/global/` on the Operator's USB
-drive, then reboot to load it.
+drive and eject the drive. The device reboots, and the mode is then in the Modes
+picker, ready to load.
 
 To name the mode, replace `my_mode` in `CMakeLists.txt`, in both `project()` and
 `op_add_mode()`. `TYPE global` loads the mode once for the device, and `TYPE output`

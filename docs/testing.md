@@ -4,7 +4,7 @@ You can test a mode's logic on your computer, with no hardware. The SDK ships a 
 
 ## What the harness gives you
 
-`operator_sdk_sim` is a host-side test harness. It provides a mock @ref OperatorApi, the same function table your mode calls on the device, backed by in-memory state: an incoming and outgoing MIDI queue, a virtual clock, a framebuffer, and parameter storage. Your mode's own `main.cpp` compiles unchanged and links against it. There is no device and no on-screen simulator, just your mode's code exercised in a test.
+`operator_sdk_sim` is a host-side test harness. It provides a mock @ref OperatorApi, the same function table your mode calls on the device, backed by in-memory state: an incoming and outgoing MIDI queue, a virtual clock, a framebuffer, and parameter storage. Your mode's own `main.cpp` compiles unchanged and links against it. It runs your mode's code inside a test, with the device's behavior mocked.
 
 ## The shape of a test
 
@@ -20,6 +20,8 @@ OP_MODE_UNDER_TEST();   // bind this test to your mode's exported hooks
 
 TEST_CASE("transpose shifts note-ons up a fifth") {
     op::sim::reset_state();
+    // Enable starts on, as declared
+    op::sim::apply_param_defaults(kParams, kParamCount);
     const OperatorApi* api = op::sim::get_api();
     mode_init(api);
 
@@ -114,17 +116,39 @@ op::sim::set_output_active(/*USB=*/8, false);
 
 ## Wiring the build
 
-A test is an ordinary executable that compiles your mode's source as a library and links the harness. Every sample follows this pattern, so the simplest starting point is to copy a `samples/*/tests/CMakeLists.txt`. The essence is:
+A test is an ordinary executable that compiles your mode's source as a library and links the harness. The tests live in a `tests/` folder inside the mode's folder, as a CMake project of their own built with your computer's C++20 compiler and no toolchain file. For a mode copied into the SDK root, `tests/CMakeLists.txt` is:
 
 ```cmake
+cmake_minimum_required(VERSION 3.28)
+project(my_mode_tests LANGUAGES CXX)
+enable_testing()
+
+# The SDK root, two folders up from my-mode/tests/.
+set(OPERATOR_SDK_DIR ${CMAKE_CURRENT_LIST_DIR}/../..)
+add_subdirectory(${OPERATOR_SDK_DIR}/sim ${CMAKE_BINARY_DIR}/operator_sdk_sim)
+
+# The mode builds with the device's flags, so the tests exercise it as it runs.
 add_library(my_mode_host STATIC ../main.cpp)
-target_include_directories(my_mode_host PUBLIC ${SDK_INCLUDE_DIR})
+target_include_directories(my_mode_host PUBLIC ${OPERATOR_SDK_DIR}/include)
+target_compile_features(my_mode_host PUBLIC cxx_std_20)
+target_compile_options(my_mode_host PRIVATE -fno-exceptions -fno-rtti)
 
 add_executable(test_my_mode test_my_mode.cpp)
 target_link_libraries(test_my_mode PRIVATE my_mode_host operator_sdk_sim)
+
+add_test(NAME transpose_up_a_fifth
+         COMMAND test_my_mode "--test-case=transpose shifts note-ons up a fifth")
 ```
 
-Register each `TEST_CASE` with `add_test` so `ctest` runs it.
+A mode kept outside the SDK checkout points `OPERATOR_SDK_DIR` at the checkout. Build and run the tests from the mode's folder:
+
+```bash
+cmake -S tests -B tests/build
+cmake --build tests/build
+ctest --test-dir tests/build --output-on-failure
+```
+
+Each `TEST_CASE` gets its own `add_test` line, with the quotes around the whole `--test-case=` flag. A filter that matches no test case will report as a pass without running anything, and a comma in a title is enough to cause that, because doctest reads the comma as a separator between two filters. Running the test binary directly prints how many assertions ran, which is the quick way to confirm every case is reached.
 
 ## Test behavior, not internals
 

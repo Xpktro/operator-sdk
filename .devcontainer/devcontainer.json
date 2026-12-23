@@ -1,6 +1,9 @@
 {
   "name": "Operator SDK",
-  "build": { "dockerfile": "Dockerfile" },
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
   "customizations": {
     "vscode": {
       "extensions": [
@@ -11,5 +14,5 @@
     }
   },
   "remoteUser": "dev",
-  "postCreateCommand": "arm-none-eabi-gcc --version && pip install --break-system-packages -r ${containerWorkspaceFolder}/tools/requirements.txt"
+  "postCreateCommand": "arm-none-eabi-gcc --version && cmake --version"
 }

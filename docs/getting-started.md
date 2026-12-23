@@ -10,7 +10,9 @@ The mode toolchain is self-contained. You need three things:
 - CMake 3.28 or newer.
 - Python 3.11 or newer (it runs the packager).
 
-Install them for your platform:
+The simplest way to get all three is [Docker](https://docs.docker.com/get-started/get-docker/). With it installed, open the SDK folder in VS Code with the Dev Containers extension and accept the offer to reopen it in the SDK's [devcontainer](reference-build.md#devcontainer), which carries every tool. A coding agent working in the SDK builds through the devcontainer too.
+
+Without Docker, install them for your platform:
 
 - **macOS:** `brew install --cask gcc-arm-embedded` then `brew install cmake python`
 - **Debian / Ubuntu:** `sudo apt-get install gcc-arm-none-eabi cmake python3 python3-pip`
@@ -37,7 +39,7 @@ cmake --build build
 When the build finishes, the file you care about is `build/my_mode.opm`, the packaged mode the device loads. Two build byproducts sit next to it:
 
 ```
-build/my_mode.opm     # the packaged mode — load this on the device
+build/my_mode.opm     # the packaged mode, the file the device loads
 build/my_mode         # the compiled ELF (an intermediate the packager reads)
 build/my_mode.map     # a linker map, handy only for checking your size budget
 ```
@@ -50,7 +52,8 @@ Copy the built mode onto real hardware:
 
 1. Boot the device into USB drive mode so your computer mounts it as a drive.
 2. Copy `build/my_mode.opm` into `/global/` (for a global mode) or `/output/` (for an output mode). The type is baked into the file at build time, and the device refuses a mode dropped into the wrong folder.
-3. Open the Modes picker on the device and load it.
+3. Eject the drive from your computer.
+4. Open the Modes picker on the device and load it.
 
 That is the round trip. Edit, build, copy the `.opm` across, and load it.
 

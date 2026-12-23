@@ -86,7 +86,7 @@ void ui_gesture(uint8_t control, op::Gesture gesture, op::GestureType type, int1
 ```
 
 - `control` is which physical control the event came from (0 = left, 1 = right).
-- `gesture` is the raw event, an @ref op::Gesture (rotate, short press, long press).
+- `gesture` is the raw event, an @ref op::Gesture (rotate or short press, since long presses stay with the firmware).
 - `type` is the input-mapped intent, an @ref op::GestureType (scroll, change, enter, back).
 - `value` is the signed step for a rotation, or 0 for a press.
 

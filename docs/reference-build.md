@@ -58,13 +58,13 @@ op_add_mode(<name>
 
   They compose, so `FLAGS FULLSCREEN_UI GENERATES_CLOCK` is a clock-generating mode that owns the screen. The bits they set are in @ref flag-bits.
 
-## The reproducible devcontainer
+## The reproducible devcontainer {#devcontainer}
 
-If you would rather not install the toolchain on your host, a Debian image with every tool pinned ships under `.devcontainer/`. Open the SDK directory in VS Code and the Dev Containers extension offers to reopen inside it, or build it directly:
+If you would rather not install the toolchain on your host, a Debian image with every tool ships under `.devcontainer/`. It needs [Docker](https://docs.docker.com/get-started/get-docker/) on the host. It runs on x86_64 and ARM machines alike. Open the SDK directory in VS Code and the Dev Containers extension offers to reopen inside it, or build and enter it from the SDK root:
 
 ```bash
-docker build -t operator-sdk .devcontainer
-docker run --rm -it -v "$PWD:/workspaces/operator-sdk" operator-sdk bash
+docker build -t operator-sdk -f .devcontainer/Dockerfile .
+docker run --rm -it -v "$PWD:/workspaces/operator-sdk" -w /workspaces/operator-sdk operator-sdk
 ```
 
 The pinned versions match the manual install, so artifacts built either way are identical.

@@ -55,7 +55,7 @@ void mode_ui_gesture(uint8_t encoder_id, uint8_t gesture,
 - `gesture_type` is the firmware's input-mapped intent: `kGestureTypeNone` (0), `kGestureTypeScroll` (1), `kGestureTypeChange` (2), `kGestureTypeEnter` (3), or `kGestureTypeBack` (4). Modes can use `gesture_type` to respect the firmware input-map behavior, or use `encoder_id` and `gesture` for raw, map-independent behavior (for example an X/Y "etch-a-sketch").
 - `value` is the signed rotation step (with acceleration applied) for rotations, or 0 for presses.
 
-Long-presses are reserved by the firmware and modes NEVER handle them (on either the physical fields or `gesture_type`): `kGestureTypeExitUi` (6, exit the custom UI) and `kGestureTypeEnterParams` (5, open the Parameters page). The layout zones and reserved gestures for custom UIs are covered in @ref custom-ui.
+Long-presses are reserved by the firmware and a mode never receives them (on either the physical fields or `gesture_type`): `kGestureTypeExitUi` (6, exit the custom UI) and `kGestureTypeEnterParams` (5, open the Parameters page). The layout zones and reserved gestures for custom UIs are covered in @ref custom-ui.
 
 ## ABI versioning
 

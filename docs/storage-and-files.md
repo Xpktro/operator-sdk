@@ -31,7 +31,7 @@ void process(OpMidiMessage*, std::uint8_t, std::uint32_t) {
 
 **Picked files and mode-owned files.** A file the user chooses resolves through `param<MyPicker>()` (or @ref OperatorApi::get_param_filename "get_param_filename"), which hands back the filename itself. A mode that owns its files writes them with the streaming write family and browses them with @ref OperatorApi::storage_enumerate "storage_enumerate", which packs the mode's own file names NUL-separated into a caller-supplied buffer.
 
-**Names cannot begin with a dot.** Some operating systems tend to create files with information neither the device or any user would need during normal device operation. These are mostly files whose names begin with a single dot, so any file written in the device storage beginning with a dot is refused returning `-1`. If anyone places such files using the USB drive mode, they will be erased when the device reboots. This rule is enforced in both the device and the simulator.
+**Names cannot begin with a dot.** Some operating systems tend to create files with information neither the device or any user would need during normal device operation. These are mostly files whose names begin with a single dot, so any file written in the device storage beginning with a dot is refused returning `-1`. If anyone places such files using the USB drive mode, they will be erased when the device reboots. This rule is enforced on the device and in the test harness.
 
 ### Handling `kStorageBusy`
 
